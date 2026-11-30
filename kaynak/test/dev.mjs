@@ -1,0 +1,20 @@
+import http from "node:http"; import fs from "node:fs"; import path from "node:path";
+import worker from "../worker.js"; import { makeDB } from "./shim.mjs";
+const db = makeDB();
+db.raw.exec(fs.readFileSync(new URL("./schema.sql", import.meta.url), "utf8").split("INSERT INTO product_state")[0]);
+const P = JSON.parse(fs.readFileSync("/tmp/P.json", "utf8"));
+const ins = db.raw.prepare("INSERT INTO product_state (id,kind,kod,price,was,active,updated) VALUES (?,?,?,?,?,1,0)");
+for (const p of P) ins.run(p.id, p.kind, p.kod, p.price, p.was || null);
+db.raw.prepare("INSERT INTO codes (code,data,active) VALUES ('MAVORA100','{\"tur\":\"sabit\",\"deger\":100,\"not\":\"Instagram\"}',1)").run();
+const pub = new URL("../public/", import.meta.url).pathname;
+const types = { ".html": "text/html; charset=utf-8", ".jpg": "image/jpeg", ".js": "text/javascript" };
+const ASSETS = { fetch: async (req) => { let p = new URL(req.url).pathname; if (p === "/") p = "/index.html"; const f = path.join(pub, p); if (!fs.existsSync(f)) return new Response("yok", { status: 404 }); return new Response(fs.readFileSync(f), { headers: { "content-type": types[path.extname(f)] || "application/octet-stream" } }); } };
+const env = { DB: db, ASSETS, ADMIN_SETUP_TOKEN: "dev-kurulum" };
+http.createServer(async (rq, rs) => {
+  const chunks = []; for await (const c of rq) chunks.push(c);
+  const body = chunks.length ? Buffer.concat(chunks) : undefined;
+  const res = await worker.fetch(new Request("http://localhost:8078" + rq.url, { method: rq.method, headers: rq.headers, body: ["GET", "HEAD"].includes(rq.method) ? undefined : body }), env);
+  const h = {}; res.headers.forEach((v, k) => { h[k] = v; });
+  const sc = res.headers.getSetCookie ? res.headers.getSetCookie() : []; if (sc.length) h["set-cookie"] = sc.map((x) => x.replace("; Secure", ""));
+  rs.writeHead(res.status, h); rs.end(Buffer.from(await res.arrayBuffer()));
+}).listen(8078, () => console.log("dev: http://localhost:8078"));
